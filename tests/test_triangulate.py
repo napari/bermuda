@@ -8,6 +8,7 @@ from bermuda import (
     triangulate_polygons_face,
     triangulate_polygons_face_3d,
     triangulate_polygons_with_edge,
+    triangulate_polygons_with_edge_and_rings,
 )
 
 DATA_DIR = Path(__file__).parent / 'data'
@@ -642,3 +643,123 @@ def test_hole_triangulation_194():
     assert np.isfinite(vertices).all()
 
     triangulate_polygons_face([vertices])
+
+
+POLYGON_WITH_HOLE = np.array(
+    [
+        (0, 0),
+        (10, 0),
+        (10, 10),
+        (0, 10),
+        (0, 0),
+        (4, 4),
+        (6, 4),
+        (6, 6),
+        (4, 6),
+        (4, 4),
+    ],
+    dtype=np.float32,
+)
+
+
+def _rings_edges(rings):
+    """Rings as sets of undirected edges, independent of ring order,
+    start point and direction."""
+    return {
+        frozenset(
+            frozenset(edge)
+            for edge in zip(
+                map(tuple, ring.tolist()),
+                map(tuple, np.roll(ring, -1, axis=0).tolist()),
+            )
+        )
+        for ring in rings
+    }
+
+
+def _triangulate_rings_edge(rings):
+    """Concatenated triangulation of rings as closed paths."""
+    centers, offsets, triangles = [], [], []
+    shift = 0
+    for ring in rings:
+        ring_centers, ring_offsets, ring_triangles = triangulate_path_edge(
+            ring, closed=True
+        )
+        centers.append(ring_centers)
+        offsets.append(ring_offsets)
+        triangles.append(ring_triangles + shift)
+        shift += len(ring_centers)
+    return (
+        np.concatenate(centers),
+        np.concatenate(offsets),
+        np.concatenate(triangles),
+    )
+
+
+@pytest.mark.parametrize(
+    'polygons',
+    [[polygon] for polygon, _ in TEST_POLYGONS]
+    + [
+        [POLYGON_WITH_HOLE],
+        [
+            np.array([(0, 0), (10, 0), (10, 10), (0, 10)], dtype=np.float32),
+            np.array([(4, 4), (6, 4), (6, 6), (4, 6)], dtype=np.float32),
+        ],
+    ],
+)
+def test_triangulate_polygons_with_edge_and_rings(polygons):
+    face, edge, rings = triangulate_polygons_with_edge_and_rings(polygons)
+    face_expected, _edge = triangulate_polygons_with_edge(polygons)
+
+    # the face triangulation is deterministic
+    for array, expected in zip(face, face_expected):
+        np.testing.assert_array_equal(array, expected)
+    # the edge triangulation is the triangulation of the returned rings
+    for array, expected in zip(edge, _triangulate_rings_edge(rings)):
+        np.testing.assert_array_equal(array, expected)
+    for ring in rings:
+        assert ring.dtype == np.float32
+        assert ring.shape[1] == 2
+
+
+def test_triangulate_polygons_with_edge_and_rings_hole():
+    _face, _edge, rings = triangulate_polygons_with_edge_and_rings(
+        [POLYGON_WITH_HOLE]
+    )
+    assert _rings_edges(rings) == _rings_edges(
+        [POLYGON_WITH_HOLE[:4], POLYGON_WITH_HOLE[5:9]]
+    )
+
+
+def test_triangulate_polygons_with_edge_and_rings_convex():
+    polygon = np.array([(0, 0), (10, 0), (10, 10), (0, 10)], dtype=np.float32)
+    _face, _edge, rings = triangulate_polygons_with_edge_and_rings([polygon])
+    assert len(rings) == 1
+    np.testing.assert_array_equal(rings[0], polygon)
+
+
+@pytest.mark.parametrize(
+    'transform',
+    [
+        np.array([[0, -1], [1, 0]], dtype=np.float32),
+        np.array([[1, 3], [0, 1]], dtype=np.float32),
+        np.array([[2, 0], [0, 0.5]], dtype=np.float32),
+    ],
+)
+def test_triangulate_polygons_with_edge_and_rings_transform(transform):
+    """Rings of a transformed polygon are the transformed rings, so the edge
+    triangulation can be recomputed from them."""
+    _face, _edge, rings = triangulate_polygons_with_edge_and_rings(
+        [POLYGON_WITH_HOLE]
+    )
+    _face, edge, rings_transformed = triangulate_polygons_with_edge_and_rings(
+        [POLYGON_WITH_HOLE @ transform.T]
+    )
+    assert _rings_edges(rings_transformed) == _rings_edges(
+        [ring @ transform.T for ring in rings]
+    )
+    edge_from_rings = _triangulate_rings_edge(
+        [ring @ transform.T for ring in rings]
+    )
+    assert len(edge_from_rings[0]) == len(edge[0])
+    assert len(edge_from_rings[2]) == len(edge[2])
