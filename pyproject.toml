@@ -165,6 +165,7 @@ test-command = "pytest {project}/tests"
 test-groups = ["test"]
 enable = ["pypy"]
 build = "*64"
+skip = ["pp312-*"]
 
 [tool.cibuildwheel.linux]
 before-all = [
@@ -178,7 +179,7 @@ environment = { PATH="$HOME/.cargo/bin:$PATH" }
 environment = { MACOSX_DEPLOYMENT_TARGET="10.12"}
 
 [tool.cibuildwheel.windows]
-skip = ["cp39*arm64", "cp310*arm64"]
+skip = ["cp39*arm64", "cp310*arm64", "pp312-*"]
 
 [[tool.cibuildwheel.overrides]]
 select = "*-macosx*arm64"
