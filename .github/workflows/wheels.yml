@@ -93,6 +93,6 @@ jobs:
 
   build_dist:
     needs: [test, cargo-test]
-    uses: ./.github/workflows/_build_dist.yml
+    uses: $/.github/workflows/_build_dist.yml
     with:
       rust_cache: true
