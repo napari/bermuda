@@ -13,7 +13,7 @@ permissions: {}
 
 jobs:
   build_dist:
-    uses: ./.github/workflows/_build_dist.yml
+    uses: $/.github/workflows/_build_dist.yml
     with:
       rust_cache: false
 
