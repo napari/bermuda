@@ -12,10 +12,6 @@ repository.workspace = true
 #name = "triangulation"
 #crate-type = ["cdylib"]
 
-[dependencies]
-pyo3 = { workspace = true }
-numpy = { workspace = true }
-
 [dev-dependencies]
 rstest = { workspace = true}
 
