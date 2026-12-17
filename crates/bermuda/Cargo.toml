@@ -19,3 +19,6 @@ rstest = { workspace = true}
 [lib]
 name = "_bermuda"
 crate-type = ["cdylib"]
+
+[lints]
+workspace = true
