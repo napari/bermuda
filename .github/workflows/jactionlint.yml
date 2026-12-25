@@ -24,4 +24,4 @@ jobs:
       - name: Check workflow files
         # The action downloads the jactionlint release it was published with,
         # so pinning the action pins jactionlint too.
-        uses: jdx/jactionlint@78d575f30adb2ba976bff105df28d1c152f2b14e # v2.7.1
+        uses: jdx/jactionlint@89e2bcc95c89e7d4509061a19636c436f808a726 # v3.0.0
