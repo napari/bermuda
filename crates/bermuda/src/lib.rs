@@ -15,6 +15,8 @@ type FaceTriangulation = (Py<PyArray2<u32>>, Py<PyArray2<f32>>);
 type PyEdgeTriangulation = PyResult<EdgeTriangulation>;
 type PyFaceTriangulation = PyResult<FaceTriangulation>;
 type PyPolygonTriangulation = PyResult<(FaceTriangulation, EdgeTriangulation)>;
+type PyPolygonTriangulationWithRings =
+    PyResult<(FaceTriangulation, EdgeTriangulation, Vec<Py<PyArray2<f32>>>)>;
 
 /// Determines the triangulation of a path in 2D
 ///
@@ -237,6 +239,44 @@ fn face_triangulate_single_polygon(polygon: &[Point]) -> Option<Vec<Triangle>> {
     None
 }
 
+/// Face and edge triangulation of polygons together with the rings used
+/// for the edge triangulation.
+struct PolygonTriangulation {
+    face_triangles: Vec<Triangle>,
+    face_points: Vec<Point>,
+    edge: PathTriangulation,
+    rings: Vec<Vec<Point>>,
+}
+
+/// Triangulates face and edge of polygons.
+///
+/// The edge is triangulated as closed paths along the rings, which are the
+/// input polygons split on repeated edges and on intersections. A convex
+/// polygon is not split, so its only ring is the polygon itself.
+fn triangulate_polygons_with_edge_rust(polygons: Vec<Vec<Point>>) -> PolygonTriangulation {
+    if polygons.len() == 1 {
+        if let Some(face_triangles) = face_triangulate_single_polygon(&polygons[0]) {
+            let edge = triangulate_paths_edge(&polygons, true, 3.0, false);
+            return PolygonTriangulation {
+                face_triangles,
+                face_points: polygons[0].clone(),
+                edge,
+                rings: polygons,
+            };
+        }
+    }
+
+    let (rings, segments) = split_polygons_on_repeated_edges_rust(&polygons);
+    let (face_triangles, face_points) = sweeping_line_triangulation(segments);
+    let edge = triangulate_paths_edge(&rings, true, 3.0, false);
+    PolygonTriangulation {
+        face_triangles,
+        face_points,
+        edge,
+        rings,
+    }
+}
+
 /// Triangulates multiple polygons and generates both face and edge triangulations
 ///
 /// This function performs two types of triangulation:
@@ -285,23 +325,53 @@ fn triangulate_polygons_with_edge(
     polygons: Vec<PyReadonlyArray2<'_, f32>>,
 ) -> PyPolygonTriangulation {
     // Convert the numpy array into a rust compatible representation which is a vector of points.
-    let polygons_ = numpy_polygons_to_rust_polygons(polygons);
-    if polygons_.len() == 1 {
-        if let Some(result) = face_triangulate_single_polygon(&polygons_[0]) {
-            let path_triangulation = triangulate_paths_edge(&polygons_, true, 3.0, false);
-            return Ok((
-                face_triangulation_to_numpy_arrays(py, &result, &polygons_[0])?,
-                path_triangulation_to_numpy_arrays(py, &path_triangulation)?,
-            ));
-        }
-    }
-
-    let (new_polygons, segments) = split_polygons_on_repeated_edges_rust(&polygons_);
-    let (face_triangles, face_points) = sweeping_line_triangulation(segments);
-    let path_triangulation = triangulate_paths_edge(&new_polygons, true, 3.0, false);
+    let result = triangulate_polygons_with_edge_rust(numpy_polygons_to_rust_polygons(polygons));
     Ok((
-        face_triangulation_to_numpy_arrays(py, &face_triangles, &face_points)?,
-        path_triangulation_to_numpy_arrays(py, &path_triangulation)?,
+        face_triangulation_to_numpy_arrays(py, &result.face_triangles, &result.face_points)?,
+        path_triangulation_to_numpy_arrays(py, &result.edge)?,
+    ))
+}
+
+/// Triangulates multiple polygons and returns the rings used for the edge triangulation
+///
+/// Works as `triangulate_polygons_with_edge`, but additionally returns the
+/// rings: the input polygons split on repeated edges (for example the edge
+/// connecting the exterior with a hole) and on intersections. The edge
+/// triangulation is the triangulation of the rings as closed paths. An
+/// invertible affine transformation does not change which edges are repeated
+/// or which edges intersect, so after transforming the polygons the edge
+/// triangulation may be recomputed from the transformed rings with
+/// `triangulate_path_edge`, without splitting the polygons again.
+///
+/// Parameters
+/// ----------
+/// polygons : List[numpy.ndarray]
+///     List of Nx2 arrays where each array contains the vertices of a polygon
+///     as (x, y) coordinates.
+///
+/// Returns
+/// -------
+/// tuple
+///     A tuple containing three elements:
+///
+///     1. Face triangulation (tuple), as in `triangulate_polygons_with_edge`
+///     2. Edge triangulation (tuple), as in `triangulate_polygons_with_edge`
+///     3. rings : List[numpy.ndarray]
+///         List of Mx2 arrays of closed rings. Triangulations of the rings
+///         as closed paths, concatenated in order, form the edge
+///         triangulation. A single polygon that does not need to be split
+///         (convex or with at most 3 vertices) is returned as its only ring.
+#[pyfunction]
+#[pyo3(signature = (polygons))]
+fn triangulate_polygons_with_edge_and_rings(
+    py: Python<'_>,
+    polygons: Vec<PyReadonlyArray2<'_, f32>>,
+) -> PyPolygonTriangulationWithRings {
+    let result = triangulate_polygons_with_edge_rust(numpy_polygons_to_rust_polygons(polygons));
+    Ok((
+        face_triangulation_to_numpy_arrays(py, &result.face_triangles, &result.face_points)?,
+        path_triangulation_to_numpy_arrays(py, &result.edge)?,
+        convert_rust_polygons_to_py_arrays(py, result.rings)?,
     ))
 }
 
@@ -448,6 +518,10 @@ fn triangulate_polygons_face_3d(
 fn _bermuda(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(triangulate_path_edge, m)?)?;
     m.add_function(wrap_pyfunction!(triangulate_polygons_with_edge, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        triangulate_polygons_with_edge_and_rings,
+        m
+    )?)?;
     m.add_function(wrap_pyfunction!(triangulate_polygons_face, m)?)?;
     m.add_function(wrap_pyfunction!(triangulate_polygons_face_3d, m)?)?;
     m.add_function(wrap_pyfunction!(split_polygons_on_repeated_edges, m)?)?;
